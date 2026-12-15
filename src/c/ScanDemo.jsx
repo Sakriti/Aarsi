@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import Canvas3D from './Canvas3D'
 import { createScanHead } from '../three/ScanHead'
 import { LANDMARKS, ZONES, meshEdges } from '../three/landmarks'
+import { localScan } from './localScan'
 
 const ZONE_NAMES = { forehead: 'Forehead', tzone: 'T-zone', cheekL: 'Left cheek', cheekR: 'Right cheek', undereye: 'Under the eyes', chin: 'Chin', lips: 'Around the lips' }
 
@@ -144,13 +145,19 @@ export default function ScanDemo({ onRoutine }) {
     const tick = () => { const k = Math.min(1, (performance.now() - t0) / D); setPct(Math.round(k * 100)); setPhase(Math.min(PHASES.length - 1, Math.floor(k * PHASES.length))); if (k < 1) requestAnimationFrame(tick) }
     requestAnimationFrame(tick)
 
-    let out = null, fromClaude = false, noFace = false
+    let out = null, fromClaude = false, fromDevice = false, noFace = false
     const wait = new Promise((r) => setTimeout(r, D))
     if (blob && sample) {
       try {
         const r = await sample.json(PROMPT, { images: [blob], modelTier: 'default' })
         if (r && r.face === false) noFace = true; else { out = clean(r); fromClaude = !!out }
       } catch (e) { if (e?.code !== 'not_granted') setNote('The live read didn’t come through, so this is a sample read.') }
+    }
+    if (blob && !out && !noFace) {
+      try {
+        const r = await localScan(blob)
+        if (r && r.face === false) noFace = true; else { out = clean(r); fromDevice = !!out }
+      } catch { setNote('The on-device scan couldn’t load here, so this is a sample read.') }
     }
     if (blob) { // sweep the mesh while we wait
       const pts = out?.points || { leftEye: [0.39, 0.43], rightEye: [0.61, 0.43], mouth: [0.5, 0.68] }
@@ -160,7 +167,7 @@ export default function ScanDemo({ onRoutine }) {
     await wait
     if (noFace) { setStage('noface'); clearOverlay(); return }
     const final = out || { ...DEMO }
-    setRes(final); setLive(fromClaude); setStage('done'); onRoutine?.(final.routine)
+    setRes(final); setLive(fromClaude ? 'claude' : fromDevice ? 'device' : false); setStage('done'); onRoutine?.(final.routine)
   }
 
   const shown = res ? new Map(res.zones.map((z) => [z.zone, z])) : new Map()
@@ -195,14 +202,14 @@ export default function ScanDemo({ onRoutine }) {
           <button className="btn glow scan-go" disabled={stage === 'scanning'} onClick={run}>{stage === 'done' ? 'Scan again' : stage === 'scanning' ? 'Scanning…' : 'Start scan'}</button>
         </div>
         {note && <p className="scan-note" role="alert">{note}</p>}
-        <p className="fine on-dark">{sample ? 'Uploads go to Claude for a one-off cosmetic read once you agree. Nothing is stored on this page.' : 'Photos stay in your browser here, and uploads get a sample read.'} Not medical advice.</p>
+        <p className="fine on-dark">{sample ? 'Uploads go to Claude for a one-off cosmetic read once you agree. Nothing is stored on this page.' : 'Uploads are read on this device by a small face model. Your photo never leaves the browser.'} Not medical advice.</p>
       </div>
 
       <div className="scan-out">
         <AnimatePresence mode="wait">
           {stage === 'done' && res ? (
             <motion.div key="r" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.45 }}>
-              <p className="kicker">{live ? 'Read by Claude from your photo' : src.kind === 'demo' ? 'Demo face' : 'Sample read'}</p>
+              <p className="kicker">{live === 'claude' ? 'Read by Claude from your photo' : live === 'device' ? 'Read on this device from your photo' : src.kind === 'demo' ? 'Demo face' : 'Sample read'}</p>
               <h3 className="h3 gt">Five zones. Five matches from your shelf.</h3>
               <ul className="zones">
                 {res.zones.map((z, i) => (
